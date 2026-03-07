@@ -126,22 +126,85 @@ Stored:   1.10011001100110011001101
 ```
 
 The stored mantissa is `10011001100110011001101` — notice the final `01` instead
-of the true `00`. This tiny rounding changes the value:
+of the true `00`. This tiny rounding changes the value.
+
+But **how exactly** do we get from this binary back to a decimal number, and where
+does the error appear? Let us convert bit by bit.
+
+### Step 3b — Converting the Stored Binary Back to Decimal (Where You Can SEE the Error)
+
+The stored value for 0.1 (float) is:
 
 ```
-True 0.1    = 0.1000000000000000000000000000000000...
-Stored 0.1  = 0.100000001490116119384765625
-                      ▲▲▲▲▲▲▲▲▲
-                      error begins here (after ~7 decimal digits for float)
+1.10011001100110011001101 × 2⁻⁴ = 0.000110011001100110011001101 (binary)
 ```
 
-For a 64-bit double, the same happens but later — after ~16 decimal digits:
+Each binary digit after the point represents a negative power of 2. Let us add
+them up one by one — we only sum the positions where the bit is **1**:
 
 ```
-True 0.1    = 0.1000000000000000000000000000000000...
-Stored 0.1  = 0.1000000000000000055511151231257827...
-                                 ▲▲▲▲▲▲▲▲▲
-                                 error begins here
+Bit  Position  Fraction          Decimal value          Running total
+───  ────────  ────────────────  ─────────────────────  ─────────────────────
+ 1   2⁻⁴      1/16              0.0625                 0.0625
+ 1   2⁻⁵      1/32              0.03125                0.09375
+ 1   2⁻⁸      1/256             0.00390625             0.09765625
+ 1   2⁻⁹      1/512             0.001953125            0.099609375
+ 1   2⁻¹²     1/4096            0.000244140625         0.099853515625
+ 1   2⁻¹³     1/8192            0.0001220703125        0.0999755859375
+ 1   2⁻¹⁶     1/65536           0.0000152587890625     0.0999908447265625
+ 1   2⁻¹⁷     1/131072          0.00000762939453125    0.09999847412109375
+ 1   2⁻²⁰     1/1048576         0.00000095367431640625 0.09999942779541015625
+ 1   2⁻²¹     1/2097152         0.000000476837158203125...
+ 1   2⁻²⁴     1/16777216        0.000000059604644775390625
+ 1   2⁻²⁵     1/33554432        0.0000000298023223876953125
+ 1   2⁻²⁷     1/134217728       0.000000007450580596923828125  ← LAST BIT
+                                                                  (rounded up!)
+───────────────────────────────────────────────────────────────────────────────
+TOTAL (stored):                  0.100000001490116119384765625
+TRUE VALUE:                      0.100000000000000000000000000
+                                          ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
+                                          DIFFERENCE = +0.000000001490116...
+```
+
+**Here it is — the error laid bare.** The sum of the finite binary bits gives
+`0.10000000149...` instead of `0.1`. The difference
+(`+0.0000000015...`) is tiny, but it is **not zero**.
+
+The same conversion for a 64-bit double (52-bit mantissa):
+
+```
+TOTAL (stored):  0.1000000000000000055511151231257827021181583404541015625
+TRUE VALUE:      0.1000000000000000000000000000000000000000000000000000000
+                                    ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
+                                    DIFFERENCE = +0.00000000000000000555...
+```
+
+The error is smaller (more bits available), but it is still there.
+
+### The Error in One Picture
+
+```
+WHAT WE WANT:     0.1
+
+WHAT IS STORED:   sum of: 1/16 + 1/32 + 1/256 + 1/512 + 1/4096 + ...
+                  (a finite number of power-of-2 fractions)
+
+                  ┌─────────────────────────────────────────────────┐
+                  │ 0.1000000000000000000000000000  ← true 0.1      │
+                  │ 0.1000000014901161193847656250  ← stored float  │
+                  │         ▲                                       │
+                  │         │                                       │
+                  │    These digits SHOULD be all zeros,            │
+                  │    but the binary sum does not land exactly     │
+                  │    on 0.1 — it OVERSHOOTS by 0.0000000015...    │
+                  │                                                 │
+                  │    WHY? Because 1/10 cannot be built from       │
+                  │    a finite sum of 1/2 + 1/4 + 1/8 + ...        │
+                  │    It requires INFINITELY many terms.           │
+                  │    The computer only has 23 bits (float)        │
+                  │    or 52 bits (double), so the sum is           │
+                  │    always slightly wrong.                       │
+                  └─────────────────────────────────────────────────┘
 ```
 
 ### Step 4 — The Same Happens to 0.2
