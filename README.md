@@ -119,11 +119,35 @@ Full:     1.10011001100110011001100|11001100110011... (infinite)
                                    ▲
                                    cut here — only 23 bits fit
 
-Stored:   1.10011001100110011001101
-                                  ▲
-                                  the last bit is rounded UP (from 0 to 1)
-                                  because the remaining bits start with "1..."
+Truncated (raw): 1.10011001100110011001100
+                                         ▲
+                                         23rd bit is 0
+
+Stored (rounded): 1.10011001100110011001101
+                                         ▲
+                                         changed to 1 — rounded UP
 ```
+
+**Why was the last bit rounded up?** The IEEE 754 standard uses "round to
+nearest, ties to even" by default. After cutting at 23 bits, the computer
+looks at the discarded bits — the ones that did not fit:
+
+```
+Kept:       ...001100
+Discarded:  11001100110011... (infinite)
+            ▲
+            This is the "guard" bit — it is 1.
+```
+
+The discarded portion starts with `1`, which means the truncated value is
+**more than halfway** to the next representable number. Think of it like
+decimal rounding: if you truncate 2.7 to a whole number, you get 2, but
+the discarded part (.7) is more than half, so you round **up** to 3.
+
+The same logic applies here. The discarded bits (`11001100...`) represent
+a value greater than half of the last kept bit's weight, so the last bit
+is bumped from 0 to 1. This gives the closest possible 23-bit
+approximation to the true infinite value.
 
 The stored mantissa is `10011001100110011001101` — notice the final `01` instead
 of the true `00`. This tiny rounding changes the value.
@@ -139,31 +163,37 @@ The stored value for 0.1 (float) is:
 1.10011001100110011001101 × 2⁻⁴ = 0.000110011001100110011001101 (binary)
 ```
 
-Each binary digit after the point represents a negative power of 2. Let us add
-them up one by one — we only sum the positions where the bit is **1**:
+Each binary digit after the point represents a negative power of 2. We only
+sum the positions where the bit is **1** — each one contributes a value of
+2⁻ⁿ, where *n* is its position after the decimal point:
+
+| Position (*n*) | Binary weight | Decimal value | Running total |
+|---|---|---|---|
+| 4 | 2⁻⁴ | 0.0625 | 0.0625 |
+| 5 | 2⁻⁵ | 0.03125 | 0.09375 |
+| 8 | 2⁻⁸ | 0.00390625 | 0.09765625 |
+| 9 | 2⁻⁹ | 0.001953125 | 0.099609375 |
+| 12 | 2⁻¹² | 0.000244140625 | 0.099853515625 |
+| 13 | 2⁻¹³ | 0.0001220703125 | 0.0999755859375 |
+| 16 | 2⁻¹⁶ | 0.0000152587890625 | 0.0999908447265625 |
+| 17 | 2⁻¹⁷ | 0.00000762939453125 | 0.09999847412109375 |
+| 20 | 2⁻²⁰ | 0.00000095367431640625 | 0.09999942779541015625 |
+| 21 | 2⁻²¹ | 0.000000476837158203125 | 0.09999990463256835937 |
+| 24 | 2⁻²⁴ | 0.000000059604644775390625 | 0.09999996423721313476 |
+| 25 | 2⁻²⁵ | 0.0000000298023223876953125 | 0.09999999403953552246 |
+| 27 | 2⁻²⁷ | 0.000000007450580596923828125 | **0.10000000149011611938** |
+
+Notice how the running total creeps closer and closer to 0.1 with each
+additional bit. After position 25, the sum is 0.09999999403... — just
+**below** 0.1. The final bit at position 27 is there because the rounding
+step (Step 3) rounded the last mantissa bit **up** — it pushes the total
+past 0.1 to 0.10000000149..., overshooting by a tiny amount.
 
 ```
-Bit  Position  Fraction          Decimal value          Running total
-───  ────────  ────────────────  ─────────────────────  ─────────────────────
- 1   2⁻⁴      1/16              0.0625                 0.0625
- 1   2⁻⁵      1/32              0.03125                0.09375
- 1   2⁻⁸      1/256             0.00390625             0.09765625
- 1   2⁻⁹      1/512             0.001953125            0.099609375
- 1   2⁻¹²     1/4096            0.000244140625         0.099853515625
- 1   2⁻¹³     1/8192            0.0001220703125        0.0999755859375
- 1   2⁻¹⁶     1/65536           0.0000152587890625     0.0999908447265625
- 1   2⁻¹⁷     1/131072          0.00000762939453125    0.09999847412109375
- 1   2⁻²⁰     1/1048576         0.00000095367431640625 0.09999942779541015625
- 1   2⁻²¹     1/2097152         0.000000476837158203125...
- 1   2⁻²⁴     1/16777216        0.000000059604644775390625
- 1   2⁻²⁵     1/33554432        0.0000000298023223876953125
- 1   2⁻²⁷     1/134217728       0.000000007450580596923828125  ← LAST BIT
-                                                                  (rounded up!)
-───────────────────────────────────────────────────────────────────────────────
-TOTAL (stored):                  0.100000001490116119384765625
-TRUE VALUE:                      0.100000000000000000000000000
-                                          ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
-                                          DIFFERENCE = +0.000000001490116...
+TOTAL (stored):  0.100000001490116119384765625
+TRUE VALUE:      0.100000000000000000000000000
+                          ▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲
+                          DIFFERENCE = +0.000000001490116...
 ```
 
 **Here it is — the error laid bare.** The sum of the finite binary bits gives
