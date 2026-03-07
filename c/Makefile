@@ -2,26 +2,25 @@ CC      = gcc
 CFLAGS  = -std=c11 -Wall -Wextra -pedantic
 SRC_DIR = src
 BUILD_DIR = build
-TARGET  = $(BUILD_DIR)/float_errors
 
-SRCS = $(wildcard $(SRC_DIR)/*.c)
-OBJS = $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(SRCS))
+.PHONY: all clean run run-fix
 
-.PHONY: all clean run
+all: $(BUILD_DIR)/float_errors $(BUILD_DIR)/float_fix
 
-all: $(TARGET)
+$(BUILD_DIR)/float_errors: $(SRC_DIR)/main.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS) $< -o $@
 
-$(BUILD_DIR)/%.o: $(SRC_DIR)/%.c | $(BUILD_DIR)
-	$(CC) $(CFLAGS) -c $< -o $@
-
-$(TARGET): $(OBJS)
-	$(CC) $(CFLAGS) $^ -o $@
+$(BUILD_DIR)/float_fix: $(SRC_DIR)/fix.c | $(BUILD_DIR)
+	$(CC) $(CFLAGS) $< -o $@ -lgmp
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
-run: $(TARGET)
-	./$(TARGET)
+run: $(BUILD_DIR)/float_errors
+	./$(BUILD_DIR)/float_errors
+
+run-fix: $(BUILD_DIR)/float_fix
+	./$(BUILD_DIR)/float_fix
 
 clean:
 	rm -rf $(BUILD_DIR)

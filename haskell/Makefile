@@ -2,22 +2,25 @@ GHC       = ghc
 GHCFLAGS  = -Wall
 SRC_DIR   = src
 BUILD_DIR = build
-TARGET    = $(BUILD_DIR)/float_errors
 
-SRCS = $(wildcard $(SRC_DIR)/*.hs)
+.PHONY: all clean run run-fix
 
-.PHONY: all clean run
+all: $(BUILD_DIR)/float_errors $(BUILD_DIR)/float_fix
 
-all: $(TARGET)
+$(BUILD_DIR)/float_errors: $(SRC_DIR)/Main.hs | $(BUILD_DIR)
+	$(GHC) $(GHCFLAGS) -outputdir $(BUILD_DIR) -o $@ $<
 
-$(TARGET): $(SRCS) | $(BUILD_DIR)
-	$(GHC) $(GHCFLAGS) -outputdir $(BUILD_DIR) -o $(TARGET) $(SRC_DIR)/Main.hs
+$(BUILD_DIR)/float_fix: $(SRC_DIR)/Fix.hs | $(BUILD_DIR)
+	$(GHC) $(GHCFLAGS) -outputdir $(BUILD_DIR) -o $@ $<
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
-run: $(TARGET)
-	./$(TARGET)
+run: $(BUILD_DIR)/float_errors
+	./$(BUILD_DIR)/float_errors
+
+run-fix: $(BUILD_DIR)/float_fix
+	./$(BUILD_DIR)/float_fix
 
 clean:
 	rm -rf $(BUILD_DIR)

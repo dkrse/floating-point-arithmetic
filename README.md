@@ -433,6 +433,193 @@ The IEEE 754 standard is an excellent engineering tradeoff — it is fast, compa
 and sufficient for most purposes. But it is a **finite approximation** of infinite
 mathematics, and understanding its limits is essential for writing correct software.
 
+## How the Fix Libraries Work
+
+The fix programs in this project demonstrate how to get **exact** results using
+libraries that avoid IEEE 754 binary representation entirely.
+
+### The Core Idea
+
+The fundamental problem is that IEEE 754 stores numbers as sums of powers of 2.
+Since 1/10 cannot be expressed as a finite sum of powers of 2, it is stored
+approximately. The fix libraries avoid this by **never converting to binary
+floating-point** in the first place:
+
+| Approach | How it stores 0.1 | Exact? |
+|---|---|---|
+| IEEE 754 `float`/`double` | `1.10011001100...` × 2⁻⁴ (truncated binary) | No |
+| **Decimal** (Python) | Digits `1`, exponent `-1` (base 10) | Yes |
+| **Rational / Fraction** | Numerator `1`, denominator `10` | Yes |
+| **GMP rational** (C) | `mpq_t` storing `1/10` as two integers | Yes |
+
+### Python: `decimal.Decimal`
+
+Stores numbers in **base 10** with arbitrary precision. Since 0.1 is exact in
+base 10, there is no rounding error. However, numbers like 1/3 still cannot
+be represented exactly (just like in pen-and-paper decimal arithmetic).
+
+```python
+from decimal import Decimal
+Decimal("0.1") + Decimal("0.2") == Decimal("0.3")  # True
+```
+
+### Python: `fractions.Fraction`
+
+Stores numbers as exact **ratios of integers** (numerator/denominator). Every
+rational number is represented exactly — including 1/3. No rounding ever occurs.
+
+```python
+from fractions import Fraction
+Fraction(1, 10) + Fraction(2, 10) == Fraction(3, 10)  # True
+Fraction(1, 3) * 3 == 1                                # True
+```
+
+### Haskell: `Data.Ratio` (Rational)
+
+The same idea as Python's `Fraction` — exact rational arithmetic built into the
+standard library.
+
+```haskell
+import Data.Ratio ((%))
+(1 % 10) + (2 % 10) == (3 % 10)  -- True
+(1 % 3) * 3 == 1                   -- True
+```
+
+### C: GMP (`libgmp`) — `mpq_t` rational type
+
+The GNU Multiple Precision library provides `mpq_t` — rational numbers stored
+as pairs of arbitrary-precision integers. All arithmetic is exact.
+
+```c
+#include <gmp.h>
+mpq_t a, b, sum;
+mpq_set_ui(a, 1, 10);   /* a = 1/10 */
+mpq_set_ui(b, 2, 10);   /* b = 2/10 */
+mpq_add(sum, a, b);      /* sum = 3/10 (exact) */
+```
+
+**Note:** GMP requires the `-lgmp` linker flag and the `libgmp-dev` package.
+
+### Fix Results
+
+All four original errors are corrected:
+
+| Test | IEEE 754 result | Fix library result |
+|---|---|---|
+| 0.1 + 0.2 = 0.3? | No (Python), Yes* (C/Haskell) | **Yes** (all) |
+| 0.1 × 10 = 1.0? | No | **Yes** |
+| (1/3) × 3 = 1.0? | Yes (lucky rounding) | **Yes** (Fraction/Rational), No (Decimal†) |
+| (a+b)+c = a+(b+c)? | No | **Yes** (all) |
+
+\* C and Haskell `float` comparison says "yes" because both sides round to the
+same imprecise value — the result is still wrong, just equally wrong.
+
+† `Decimal` uses finite base-10 precision, so 1/3 is still truncated (0.333...),
+just like writing it by hand in decimal. Only true rational arithmetic
+(Fraction, Data.Ratio, GMP `mpq_t`) can represent 1/3 exactly.
+
+### A Note on Display vs. Computation
+
+Even when using exact arithmetic libraries, the **display** of results may
+sometimes reintroduce floating-point artifacts. For example, if a program
+converts an exact rational value (like `3/10`) to a hardware `double` for
+printing (e.g. via `printf("%.20f", mpq_get_d(x))`), the displayed number
+may show errors like `0.29999999999999998890` — even though the internal
+value is exactly `3/10`.
+
+This is purely a **display problem**, not a computation problem. The rational
+libraries store and compare values exactly. The error only appears when the
+exact value is converted back to an IEEE 754 `double` for formatting. The fix
+programs in this project avoid this by using the libraries' own printing
+functions (GMP's `mpf_set_q` + `gmp_printf`, Python's native `Decimal`/`Fraction`
+`__str__`, Haskell's `show` for `Rational`).
+
+If you see unexpected digits in the output of a fix program, check whether the
+value is being printed through a `float`/`double` conversion — the computation
+itself is almost certainly exact.
+
+### Fix Results — Full Output
+
+#### C (GMP rational arithmetic)
+
+```
+1) 1/10 + 2/10 = 3/10 = 0.30000000000000000000
+   Equal to 3/10? yes
+
+2) 1/10 added 10 times = 1 = 1.00000000000000000000
+   Equal to 1? yes
+
+3) (1/3) * 3 = 1 = 1.00000000000000000000
+   Equal to 1? yes
+
+4) Associativity: (a + b) + c  vs  a + (b + c)
+   (a + b) + c = 1/10000000
+   a + (b + c) = 1/10000000
+   Equal? yes
+```
+
+#### Haskell (Data.Ratio)
+
+```
+1) 1/10 + 2/10 = 3 % 10 = 0.30000000000000000000
+   Equal to 3/10? yes
+
+2) 1/10 added 10 times = 1 % 1 = 1.00000000000000000000
+   Equal to 1? yes
+
+3) (1/3) * 3 = 1 % 1 = 1.00000000000000000000
+   Equal to 1? yes
+
+4) Associativity: (a + b) + c  vs  a + (b + c)
+   (a + b) + c = 1 % 10000000
+   a + (b + c) = 1 % 10000000
+```
+
+#### Python (Decimal)
+
+```
+1) 0.1 + 0.2 = 0.3
+   Equal to 0.3? yes
+
+2) 0.1 added 10 times = 1.0
+   Equal to 1.0? yes
+
+3) (1/3) * 3 = 0.99999999999999999999999999999999999999999999999999
+   Equal to 1.0? no
+   (Decimal still truncates 1/3 — it has finite precision too)
+
+4) Associativity: (a + b) + c  vs  a + (b + c)
+   (a + b) + c = 1E-16
+   a + (b + c) = 1E-16
+```
+
+#### Python (Fraction)
+
+```
+1) 1/10 + 2/10 = 3/10 = 0.3
+   Equal to 3/10? yes
+
+2) 1/10 added 10 times = 1 = 1.0
+   Equal to 1? yes
+
+3) (1/3) * 3 = 1 = 1.0
+   Equal to 1? yes
+
+4) Associativity: (a + b) + c  vs  a + (b + c)
+   (a + b) + c = 1/10000000000000000 = 1e-16
+   a + (b + c) = 1/10000000000000000 = 1e-16
+```
+
+### The Tradeoff
+
+| | IEEE 754 | Decimal | Rational |
+|---|---|---|---|
+| **Speed** | Hardware-accelerated | ~10-100× slower | ~10-100× slower |
+| **Memory** | 4 or 8 bytes | Variable | Variable (grows with complexity) |
+| **Exact for 0.1?** | No | Yes | Yes |
+| **Exact for 1/3?** | No | No | Yes |
+| **Use case** | General computation, graphics, ML | Finance, currency | Symbolic math, exact proofs |
+
 ## Project Structure
 
 ```
@@ -440,23 +627,38 @@ aritmetika/
 ├── README.md
 ├── c/
 │   ├── Makefile
-│   └── src/main.c
+│   └── src/
+│       ├── main.c          ← demonstrates float errors
+│       └── fix.c           ← fixes errors using GMP rational arithmetic
 ├── haskell/
 │   ├── Makefile
-│   └── src/Main.hs
+│   └── src/
+│       ├── Main.hs         ← demonstrates float errors
+│       └── Fix.hs          ← fixes errors using Data.Ratio
 └── python/
-    └── src/float_errors.py
+    └── src/
+        ├── float_errors.py ← demonstrates float errors
+        └── float_fix.py    ← fixes errors using Decimal and Fraction
 ```
 
 ## How to Run
 
 ```bash
-# C
+# C — error demonstration
 cd c && make run
 
-# Haskell
+# C — fix with GMP (requires libgmp-dev)
+cd c && make run-fix
+
+# Haskell — error demonstration
 cd haskell && make run
 
-# Python
+# Haskell — fix with Data.Ratio
+cd haskell && make run-fix
+
+# Python — error demonstration
 python3 python/src/float_errors.py
+
+# Python — fix with Decimal and Fraction
+python3 python/src/float_fix.py
 ```
